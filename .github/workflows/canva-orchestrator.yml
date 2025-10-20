@@ -1,0 +1,79 @@
+name: Canva Orchestrator
+
+on:
+  push:
+    paths:
+      - "design/specs/*.json"
+  workflow_dispatch:
+    inputs:
+      spec_path:
+        description: "Path to spec JSON"
+        required: false
+
+permissions:
+  contents: write
+  pull-requests: write
+
+jobs:
+  plan-and-pr:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - name: Detect package manager
+        id: pm
+        run: |
+          if [ -f pnpm-lock.yaml ]; then echo "pm=pnpm" >> $GITHUB_OUTPUT; elif [ -f yarn.lock ]; then echo "pm=yarn" >> $GITHUB_OUTPUT; else echo "pm=npm" >> $GITHUB_OUTPUT; fi
+
+      - name: Setup pnpm
+        if: steps.pm.outputs.pm == 'pnpm'
+        uses: pnpm/action-setup@v4
+        with:
+          version: 9
+
+      - name: Install deps
+        run: |
+          if [ "${{ steps.pm.outputs.pm }}" = "pnpm" ]; then pnpm install --frozen-lockfile; 
+          elif [ "${{ steps.pm.outputs.pm }}" = "yarn" ]; then corepack enable; yarn install --frozen-lockfile; 
+          else npm ci || npm i; fi
+
+      - name: Run planner
+        env:
+          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+          OPENAI_BASE_URL: ${{ secrets.OPENAI_BASE_URL }}
+          OPENAI_MODEL: ${{ secrets.OPENAI_MODEL }}
+          SPEC_PLANNER_WITH_CONTEXT: ${{ vars.SPEC_PLANNER_WITH_CONTEXT }}
+          SPEC_PLANNER_CONTEXT_DIR: ${{ vars.SPEC_PLANNER_CONTEXT_DIR }}
+          SPEC_PLANNER_MAX_CTX_CHARS: ${{ vars.SPEC_PLANNER_MAX_CTX_CHARS }}
+        run: |
+          SPEC="${{ github.event.inputs.spec_path }}"
+          if [ -z "${SPEC}" ]; then
+            SPEC=$(git diff --name-only ${{ github.event.before }} ${{ github.sha }} | grep '^design/specs/.*\.json' | head -n1)
+          fi
+          if [ -z "${SPEC}" ]; then
+            SPEC=$(git ls-files 'design/specs/*.json' | head -n1)
+          fi
+          echo "Using SPEC=${SPEC}"
+          if [ "${{ steps.pm.outputs.pm }}" = "pnpm" ]; then pnpm exec tsx scripts/spec-to-plan.ts "${SPEC}" | tee /tmp/plan.out; 
+          elif [ "${{ steps.pm.outputs.pm }}" = "yarn" ]; then npx tsx scripts/spec-to-plan.ts "${SPEC}" | tee /tmp/plan.out; 
+          else npx tsx scripts/spec-to-plan.ts "${SPEC}" | tee /tmp/plan.out; fi
+          grep '^PLAN_READY:' /tmp/plan.out | cut -d: -f2- > /tmp/plan.path || true
+
+      - name: Open PR with plan
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          SPEC=$(git ls-files 'design/specs/*.json' | head -n1)
+          PLAN=$(git ls-files 'design/specs/*.plan.md' | tail -n1)
+          if [ -f /tmp/plan.path ]; then PLAN=$(cat /tmp/plan.path); fi
+          SLUG=$(basename "${SPEC}" .json | tr '[:upper:]' '[:lower:]' | tr -cs 'a-z0-9' '-')
+          if [ "${{ steps.pm.outputs.pm }}" = "pnpm" ]; then pnpm exec tsx scripts/open-pr-with-plan.ts "${SPEC}" "${PLAN}" "${SLUG}"; 
+          elif [ "${{ steps.pm.outputs.pm }}" = "yarn" ]; then npx tsx scripts/open-pr-with-plan.ts "${SPEC}" "${PLAN}" "${SLUG}"; 
+          else npx tsx scripts/open-pr-with-plan.ts "${SPEC}" "${PLAN}" "${SLUG}"; fi
+
