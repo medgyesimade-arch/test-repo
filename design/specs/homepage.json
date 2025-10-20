@@ -1,0 +1,14 @@
+{
+  "id": "homepage",
+  "name": "Homepage",
+  "description": "Landing page hero, featured categories, and newsletter CTA per Canva spec.",
+  "screens": [
+    { "name": "Home", "breakpoints": [320, 768, 1024] }
+  ],
+  "components": [
+    { "name": "HeroSection", "requirements": ["responsive image", "headline", "CTA button"] },
+    { "name": "FeaturedGrid", "requirements": ["cards", "hover states", "lazy images"] },
+    { "name": "Newsletter", "requirements": ["email field", "validation", "success toast"] }
+  ]
+}
+
